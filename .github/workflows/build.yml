@@ -1,5 +1,7 @@
-# Builds the installers on each OS (Tauri cannot cross-compile them) and attaches them to the run.
-# Run it from the Actions tab ("Run workflow"), or push a tag v* to build a release candidate.
+# Builds the installers on each OS (Tauri cannot cross-compile them).
+#  - "Run workflow" (Actions tab): installers attached to the run as artifacts.
+#  - Push a tag vX.Y.Z matching the version in tauri.conf.json: the same, plus a GitHub Release
+#    with the installers (marked pre-release while the version is 0.x).
 #
 # ui/index.html is committed: CI has no ../capi-core to sync from. Run `npm run sync-ui` and commit
 # it whenever the viewer changes in capi-core.
@@ -33,6 +35,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $version"
+            exit 1
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -72,3 +84,26 @@ jobs:
             src-tauri/target/**/release/bundle/appimage/*.AppImage
             src-tauri/target/**/release/bundle/deb/*.deb
             src-tauri/target/**/release/bundle/rpm/*.rpm
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -d '' files < <(find dist -type f -print0)
+          prerelease=""
+          case "$GITHUB_REF_NAME" in v0.*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+            --repo "$GITHUB_REPOSITORY" --title "CAPI Desktop ${GITHUB_REF_NAME#v}" \
+            --generate-notes $prerelease
