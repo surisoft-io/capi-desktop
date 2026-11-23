@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The viewer window. The app's own commands (proxy, token, discover) need no permission; nothing else is exposed to the page.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
