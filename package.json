@@ -1,7 +1,7 @@
 {
   "name": "capi-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "scripts": {
     "sync-ui": "node scripts/sync-ui.mjs",
     "tauri": "tauri",

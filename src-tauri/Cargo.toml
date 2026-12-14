@@ -1,6 +1,6 @@
 [package]
 name = "capi-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Desktop viewer for CAPI nodes: routes, services, trust store"
 edition = "2021"
 
