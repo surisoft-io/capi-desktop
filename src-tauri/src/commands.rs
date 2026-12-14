@@ -65,6 +65,10 @@ pub async fn proxy(tls: State<'_, Tls>, req: ProxyReq) -> Reply {
             .put(&url)
             .header("Content-Type", "application/x-pem-file")
             .body(req.body.clone().unwrap_or_default()),
+        "POST" => client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .body(req.body.clone().unwrap_or_default()),
         "DELETE" => client.delete(&url),
         _ => client.get(&url),
     }

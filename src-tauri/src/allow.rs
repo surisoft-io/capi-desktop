@@ -14,8 +14,13 @@ pub const ALLOWED_PATHS: &[&str] = &[
     "/info/health",
     "/info/wsroutes",
     "/info/webdavroutes",
+    // Read-only Prometheus text; the "Blocked paths" view keeps only capi_blocked_requests_total.
+    "/info/metrics",
 ];
 pub const TRUSTSTORE: &str = "/info/truststore";
+/// Fetch an endpoint's certificate chain from a CAPI node, and add one certificate by fingerprint.
+pub const TRUSTSTORE_FETCH: &str = "/info/truststore/fetch";
+pub const MAX_FETCH_BODY: usize = 2 * 1024;
 pub const MAX_PEM: usize = 16 * 1024;
 
 /// Per-service detail: the cached service (meta) and the spec CAPI loaded for it.
@@ -61,8 +66,38 @@ pub fn refused(method: &str, path: &str, body: Option<&str>) -> Option<String> {
                 || alias.chars().any(|c| (c as u32) < 32 || c as u32 == 127);
             if bad { Some("Invalid alias".into()) } else { None }
         }
+        "POST" => {
+            if path != TRUSTSTORE_FETCH {
+                return Some("POST is only allowed on /info/truststore/fetch".into());
+            }
+            if fetch_body_ok(body) { None } else {
+                Some("POST body must be {\"url\": \"https://...\"} with an optional \"sha256\" fingerprint".into())
+            }
+        }
         _ => Some("Method not allowed".into()),
     }
+}
+
+/// `{"url": "https://..."}` plus an optional `"sha256"` of hex and colons; nothing else.
+fn fetch_body_ok(body: Option<&str>) -> bool {
+    let Some(b) = body else { return false };
+    if b.len() > MAX_FETCH_BODY {
+        return false;
+    }
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(b) else { return false };
+    if map.keys().any(|k| k != "url" && k != "sha256") {
+        return false;
+    }
+    let url_ok = matches!(map.get("url"), Some(serde_json::Value::String(u)) if u.starts_with("https://") && u.len() <= 1024);
+    let sha_ok = match map.get("sha256") {
+        None => true,
+        Some(serde_json::Value::String(s)) => {
+            let hex: String = s.chars().filter(|c| *c != ':').collect();
+            hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())
+        }
+        _ => false,
+    };
+    url_ok && sha_ok
 }
 
 /// `scheme://host[:port]` from a base URL the user typed, or None if it is anything more than that:
@@ -84,11 +119,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fetch_post_is_limited_to_url_and_fingerprint() {
+        let sha = "AB:".repeat(31) + "AB";
+        assert!(refused("POST", "/info/truststore/fetch", Some(r#"{"url":"https://backend.example:8443"}"#)).is_none());
+        assert!(refused("POST", "/info/truststore/fetch", Some(&format!(r#"{{"url":"https://b.example","sha256":"{sha}"}}"#))).is_none());
+        assert!(refused("POST", "/info/truststore", Some(r#"{"url":"https://b.example"}"#)).is_some());
+        assert!(refused("POST", "/info/truststore/fetch", None).is_some());
+        assert!(refused("POST", "/info/truststore/fetch", Some(r#"{"url":"http://b.example"}"#)).is_some());
+        assert!(refused("POST", "/info/truststore/fetch", Some(r#"{"url":"https://b.example","extra":1}"#)).is_some());
+        assert!(refused("POST", "/info/truststore/fetch", Some(r#"{"url":"https://b.example","sha256":"zz"}"#)).is_some());
+        assert!(refused("POST", "/info/truststore/fetch", Some("not json")).is_some());
+    }
+
+    #[test]
     fn reads_are_limited_to_the_admin_paths() {
         assert!(refused("GET", "/info/routes", None).is_none());
         assert!(refused("GET", "/info/routes/orders:shop", None).is_none());
         assert!(refused("GET", "/info/openapi/orders:shop", None).is_none());
-        assert!(refused("GET", "/info/metrics", None).is_some());
+        assert!(refused("GET", "/info/metrics", None).is_none());
+        assert!(refused("GET", "/info/metrics/history", None).is_some());
+        assert!(refused("GET", "/info/mcp/sessions", None).is_some());
         assert!(refused("GET", "/info/routes/../capi", None).is_some());
         assert!(refused("GET", "/info/routes/orders", None).is_some());
         assert!(refused("POST", "/info/routes", None).is_some());
